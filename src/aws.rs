@@ -12,6 +12,7 @@ pub struct AwsCreds {
     pub s3_bucket: String,
     pub lambda_fn: String,
     pub lambda_url: String,
+    pub ddb_table: String,
 }
 
 impl AwsCreds {
@@ -48,6 +49,10 @@ impl AwsCreds {
             .map(|s| s.to_string())
             .or_else(|_| env.var("AWS_LAMBDA_URL").map(|v| v.to_string()))
             .unwrap_or_default();
+        let ddb_table = env
+            .var("AWS_DDB_TABLE")
+            .map(|v| v.to_string())
+            .unwrap_or_else(|_| "rsco-events".to_string());
 
         Self {
             access_key: access_key.trim().to_string(),
@@ -57,6 +62,7 @@ impl AwsCreds {
             s3_bucket: s3_bucket.trim().to_string(),
             lambda_fn: lambda_fn.trim().to_string(),
             lambda_url: lambda_url.trim().to_string(),
+            ddb_table: ddb_table.trim().to_string(),
         }
     }
 
@@ -69,6 +75,75 @@ impl AwsCreds {
     pub fn has_lambda(&self) -> bool {
         !self.lambda_url.is_empty() || (self.has_iam() && !self.lambda_fn.is_empty())
     }
+    pub fn has_ddb(&self) -> bool {
+        self.has_iam() && !self.ddb_table.is_empty()
+    }
+}
+
+async fn signed_aws_fetch_extra(
+    creds: &AwsCreds,
+    service: &str,
+    method: Method,
+    host: &str,
+    path: &str,
+    query: &str,
+    extra_headers: &[(&str, &str)],
+    body: &[u8],
+    unix_secs: i64,
+) -> std::result::Result<(u16, Vec<u8>), String> {
+    let m_str = match method {
+        Method::Get => "GET",
+        Method::Put => "PUT",
+        Method::Post => "POST",
+        Method::Delete => "DELETE",
+        Method::Head => "HEAD",
+        _ => "POST",
+    };
+    let signed = sign_aws_request(
+        &creds.access_key,
+        &creds.secret_key,
+        creds.session_token.as_deref(),
+        &creds.region,
+        service,
+        m_str,
+        host,
+        path,
+        query,
+        extra_headers,
+        body,
+        unix_secs,
+    );
+
+    let url = if query.is_empty() {
+        format!("https://{host}{path}")
+    } else {
+        format!("https://{host}{path}?{query}")
+    };
+
+    let hdrs = Headers::new();
+    let _ = hdrs.set("Authorization", &signed.authorization);
+    let _ = hdrs.set("x-amz-date", &signed.amz_date);
+    let _ = hdrs.set("x-amz-content-sha256", &signed.content_sha256);
+    if let Some(ref tok) = signed.security_token {
+        let _ = hdrs.set("x-amz-security-token", tok);
+    }
+    for (k, v) in extra_headers {
+        let _ = hdrs.set(k, v);
+    }
+
+    let mut init = RequestInit::new();
+    init.with_method(method);
+    init.with_headers(hdrs);
+    if !body.is_empty() {
+        let arr = js_sys::Uint8Array::from(body);
+        init.with_body(Some(arr.into()));
+    }
+
+    let req = Request::new_with_init(&url, &init).map_err(|e| format!("cloud req: {e}"))?;
+    let mut resp = Fetch::Request(req).send().await.map_err(|e| format!("cloud fetch: {e}"))?;
+    let status = resp.status_code();
+    let bytes = resp.bytes().await.unwrap_or_default();
+    Ok((status, bytes))
 }
 
 async fn signed_aws_fetch(
@@ -190,7 +265,7 @@ pub async fn ses_send_raw_email(
 ) -> std::result::Result<String, String> {
     let creds = AwsCreds::read(env);
     if !creds.has_iam() {
-        return Err("AWS SES credentials missing (configure AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY secrets)".to_string());
+        return Err("Mail relay credentials not configured yet".to_string());
     }
     let payload = SesOutboundReq {
         from_email_address: from_addr,
@@ -222,10 +297,154 @@ pub async fn ses_send_raw_email(
 
     if status >= 400 {
         let msg = String::from_utf8_lossy(&resp_bytes);
-        return Err(format!("SES HTTP {status}: {msg}"));
+        return Err(format!("Mail relay HTTP {status}: {msg}"));
     }
     let parsed: SesSendResp = serde_json::from_slice(&resp_bytes).unwrap_or(SesSendResp { message_id: None });
-    Ok(parsed.message_id.unwrap_or_else(|| "ses_accepted".to_string()))
+    Ok(parsed.message_id.unwrap_or_else(|| "relay_accepted".to_string()))
+}
+
+#[derive(Deserialize)]
+struct SesIdentityResp {
+    #[serde(rename = "DkimAttributes")]
+    dkim_attributes: Option<SesDkimAttrs>,
+}
+
+#[derive(Deserialize)]
+struct SesDkimAttrs {
+    #[serde(rename = "Tokens")]
+    tokens: Option<Vec<String>>,
+}
+
+/// Automatically provisions a mail domain identity in the relay and returns DKIM tokens.
+pub async fn ses_create_domain_identity(
+    env: &Env,
+    domain: &str,
+    mail_from_sub: &str,
+    unix_secs: i64,
+) -> std::result::Result<Vec<String>, String> {
+    let creds = AwsCreds::read(env);
+    if !creds.has_iam() {
+        return Err("Mail relay credentials not configured".to_string());
+    }
+    let host = format!("email.{}.amazonaws.com", creds.region);
+    let body = serde_json::to_vec(&serde_json::json!({
+        "EmailIdentity": domain
+    }))
+    .map_err(|e| format!("relay json: {e}"))?;
+    let (status, resp_bytes) = signed_aws_fetch(
+        &creds,
+        "ses",
+        Method::Post,
+        &host,
+        "/v2/email/identities",
+        "",
+        Some("application/json"),
+        &body,
+        unix_secs,
+    )
+    .await?;
+
+    let tokens = if status < 300 {
+        serde_json::from_slice::<SesIdentityResp>(&resp_bytes)
+            .ok()
+            .and_then(|r| r.dkim_attributes)
+            .and_then(|d| d.tokens)
+            .unwrap_or_default()
+    } else if status == 409 {
+        let (st2, b2) = signed_aws_fetch(
+            &creds,
+            "ses",
+            Method::Get,
+            &host,
+            &format!("/v2/email/identities/{domain}"),
+            "",
+            None,
+            b"",
+            unix_secs,
+        )
+        .await?;
+        if st2 >= 400 {
+            return Err(format!("Relay identity lookup HTTP {st2}"));
+        }
+        serde_json::from_slice::<SesIdentityResp>(&b2)
+            .ok()
+            .and_then(|r| r.dkim_attributes)
+            .and_then(|d| d.tokens)
+            .unwrap_or_default()
+    } else {
+        return Err(format!("Relay identity HTTP {status}: {}", String::from_utf8_lossy(&resp_bytes)));
+    };
+
+    if !mail_from_sub.is_empty() {
+        let mf_body = serde_json::to_vec(&serde_json::json!({
+            "MailFromDomain": format!("{mail_from_sub}.{domain}"),
+            "BehaviorOnMxFailure": "USE_DEFAULT_VALUE"
+        }))
+        .unwrap_or_default();
+        let _ = signed_aws_fetch(
+            &creds,
+            "ses",
+            Method::Put,
+            &host,
+            &format!("/v2/email/identities/{domain}/mail-from"),
+            "",
+            Some("application/json"),
+            &mf_body,
+            unix_secs,
+        )
+        .await;
+    }
+
+    Ok(tokens)
+}
+
+/// Logs an always-free provisioned DynamoDB event record (`5 RCU / 5 WCU`, 90-day TTL).
+pub async fn ddb_put_event(
+    env: &Env,
+    ws_id: &str,
+    event_id: &str,
+    event_type: &str,
+    actor: &str,
+    detail: &str,
+    unix_secs: i64,
+) -> std::result::Result<(), String> {
+    let creds = AwsCreds::read(env);
+    if !creds.has_ddb() {
+        return Err("Always-free DynamoDB event table credentials not configured".to_string());
+    }
+    let host = format!("dynamodb.{}.amazonaws.com", creds.region);
+    let ttl = unix_secs + 90 * 86_400;
+    let body = serde_json::to_vec(&serde_json::json!({
+        "TableName": creds.ddb_table,
+        "Item": {
+            "PK": { "S": format!("WS#{ws_id}") },
+            "SK": { "S": format!("{unix_secs}#{event_id}") },
+            "event_type": { "S": event_type },
+            "actor": { "S": actor },
+            "detail": { "S": detail },
+            "ttl": { "N": ttl.to_string() }
+        }
+    }))
+    .map_err(|e| format!("ddb json: {e}"))?;
+    let (status, resp_bytes) = signed_aws_fetch_extra(
+        &creds,
+        "dynamodb",
+        Method::Post,
+        &host,
+        "/",
+        "",
+        &[
+            ("content-type", "application/x-amz-json-1.0"),
+            ("x-amz-target", "DynamoDB_20120810.PutItem"),
+        ],
+        &body,
+        unix_secs,
+    )
+    .await?;
+    if status >= 400 {
+        return Err(format!("EventDB HTTP {status}: {}", String::from_utf8_lossy(&resp_bytes)));
+    }
+    Ok(())
 }
 
 pub async fn store_blob(
@@ -332,7 +551,7 @@ pub async fn invoke_lambda(
     }
 
     if !creds.has_iam() || creds.lambda_fn.is_empty() {
-        return Err("AWS Lambda not configured".to_string());
+        return Err("Search indexer not configured".to_string());
     }
     let host = format!("lambda.{}.amazonaws.com", creds.region);
     let path = format!("/2015-03-31/functions/{}/invocations", creds.lambda_fn);

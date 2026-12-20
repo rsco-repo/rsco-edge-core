@@ -189,13 +189,13 @@ fn mcp_tools_catalog() -> serde_json::Value {
         ("approval_request", "Request human/admin approval for an action", serde_json::json!({"type":"object","properties":{"target_type":{"type":"string"},"target_id":{"type":"string"},"title":{"type":"string"},"summary":{"type":"string"}},"required":["title","target_id"]})),
         ("calendar_list", "List scheduled workspace calendar events", serde_json::json!({"type":"object","properties":{}})),
         ("calendar_create_event", "Schedule a calendar event", serde_json::json!({"type":"object","properties":{"title":{"type":"string"},"starts_at":{"type":"integer"},"ends_at":{"type":"integer"},"timezone":{"type":"string"}},"required":["title","starts_at","ends_at"]})),
-        ("issue_list", "List Atlassian Jira-style issues", serde_json::json!({"type":"object","properties":{}})),
-        ("wiki_search", "Full-text search Confluence wiki pages", serde_json::json!({"type":"object","properties":{"q":{"type":"string"}},"required":["q"]})),
+        ("issue_list", "List project tracker issues", serde_json::json!({"type":"object","properties":{}})),
+        ("wiki_search", "Full-text search workspace documentation pages", serde_json::json!({"type":"object","properties":{"q":{"type":"string"}},"required":["q"]})),
         ("mail_list", "List messages in a tenant mailbox folder", serde_json::json!({"type":"object","properties":{"mailbox_id":{"type":"string"},"folder":{"type":"string"}}})),
-        ("mail_search", "Search tenant emails using AWS Lambda S3 index or FTS5 fallback", serde_json::json!({"type":"object","properties":{"q":{"type":"string"},"mailbox_id":{"type":"string"}},"required":["q"]})),
-        ("mail_send", "Send outbound email via Amazon SES v2", serde_json::json!({"type":"object","properties":{"mailbox_id":{"type":"string"},"to":{"type":"string"},"subject":{"type":"string"},"text_body":{"type":"string"}},"required":["to","subject","text_body"]})),
-        ("domain_verify_dns", "Run live DoH DNS check on a tenant mail domain", serde_json::json!({"type":"object","properties":{"domain_id":{"type":"string"}},"required":["domain_id"]})),
-        ("notify_send", "Send notification across Email, Slack, Discord, Telegram & Webhooks", serde_json::json!({"type":"object","properties":{"event_type":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"}},"required":["title","body"]})),
+        ("mail_search", "Search tenant emails across full-text index", serde_json::json!({"type":"object","properties":{"q":{"type":"string"},"mailbox_id":{"type":"string"}},"required":["q"]})),
+        ("mail_send", "Send outbound email via RSCO Mail Relay", serde_json::json!({"type":"object","properties":{"mailbox_id":{"type":"string"},"to":{"type":"string"},"subject":{"type":"string"},"text_body":{"type":"string"}},"required":["to","subject","text_body"]})),
+        ("domain_verify_dns", "Run live DNS verification check on a tenant mail domain or subdomain", serde_json::json!({"type":"object","properties":{"domain_id":{"type":"string"}},"required":["domain_id"]})),
+        ("notify_send", "Send workspace notification across configured channels", serde_json::json!({"type":"object","properties":{"event_type":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"}},"required":["title","body"]})),
     ];
     serde_json::Value::Array(
         tools

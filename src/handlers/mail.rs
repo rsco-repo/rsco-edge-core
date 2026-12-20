@@ -1,4 +1,7 @@
-use crate::aws::{doh_query, invoke_lambda, load_blob, ses_send_raw_email, store_blob, AwsCreds};
+use crate::aws::{
+    ddb_put_event, doh_query, invoke_lambda, load_blob, ses_create_domain_identity,
+    ses_send_raw_email, store_blob, AwsCreds,
+};
 use crate::db::{exec_sql, map_err, map_ok, query_one, query_rows};
 use crate::util::{now_secs, random_bytes, random_id, require_ws_access, sha256_hex, HostBridge};
 use rsco_proto::{build_raw_mime, sanitize_email_html, AuthSession, BinVal, MimeAttachmentInput, Opcode};
@@ -25,6 +28,23 @@ fn parse_addrs(val: &BinVal, key: &str) -> Vec<String> {
         .collect()
 }
 
+fn is_valid_hostname(d: &str) -> bool {
+    if d.len() < 4 || d.len() > 253 || !d.contains('.') || d.starts_with('.') || d.ends_with('.') {
+        return false;
+    }
+    let labels: Vec<&str> = d.split('.').collect();
+    if labels.len() < 2 || labels.last().map(|t| t.len() < 2).unwrap_or(true) {
+        return false;
+    }
+    labels.iter().all(|lbl| {
+        !lbl.is_empty()
+            && lbl.len() <= 63
+            && !lbl.starts_with('-')
+            && !lbl.ends_with('-')
+            && lbl.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
 fn infra_bin(env: &Env) -> BinVal {
     let creds = AwsCreds::read(env);
     let mut m = BTreeMap::new();
@@ -34,8 +54,11 @@ fn infra_bin(env: &Env) -> BinVal {
     m.insert("s3_bucket".into(), BinVal::Str(creds.s3_bucket.clone()));
     m.insert("lambda_ready".into(), BinVal::Bool(creds.has_lambda()));
     m.insert("lambda_fn".into(), BinVal::Str(creds.lambda_fn.clone()));
-    m.insert("inbound_mode".into(), BinVal::Str("cloudflare-email-routing".into()));
-    m.insert("outbound_mode".into(), BinVal::Str("amazon-ses-v2".into()));
+    m.insert("ddb_ready".into(), BinVal::Bool(creds.has_ddb()));
+    m.insert("ddb_table".into(), BinVal::Str(creds.ddb_table.clone()));
+    m.insert("inbound_mode".into(), BinVal::Str("rsco-edge-ingress".into()));
+    m.insert("outbound_mode".into(), BinVal::Str("rsco-mail-relay".into()));
+    m.insert("free_startup_mode".into(), BinVal::Bool(true));
     BinVal::Map(m)
 }
 
@@ -549,6 +572,9 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
             .await;
 
             if !is_draft {
+                if AwsCreds::read(env).has_ddb() {
+                    let _ = ddb_put_event(env, ws_id, &msg_id, "mail.sent", &from_addr, &subject, now).await;
+                }
                 if let Ok(q) = env.queue("NOTIFY_QUEUE") {
                     let _ = q
                         .send(&serde_json::json!({
@@ -632,31 +658,56 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
             if let Err(msg) = bridge.can_add_domain(env, &db, ws_id).await {
                 return map_err(&msg);
             }
-            let domain = payload.get_str("domain").unwrap_or("").trim().to_ascii_lowercase();
+            let domain = payload.get_str("domain").unwrap_or("").trim().trim_end_matches('.').to_ascii_lowercase();
             let mail_from = payload.get_str("mail_from_sub").unwrap_or("bounce").trim().to_ascii_lowercase();
-            if domain.is_empty() || !domain.contains('.') || domain.contains('/') || domain.contains(' ') {
-                return map_err("valid domain hostname required");
+            if !is_valid_hostname(&domain) {
+                return map_err("valid domain or subdomain hostname required (e.g. company.com or mail.company.com)");
+            }
+            let root_domain = env.var("ROOT_DOMAIN").map(|v| v.to_string()).unwrap_or_else(|_| "rsco.cc.cd".into());
+            if domain == root_domain && auth.role != "super_admin" {
+                return map_err("root platform domain is reserved");
+            }
+            let suffix = format!(".{root_domain}");
+            let is_managed_sub = domain.ends_with(&suffix);
+            if is_managed_sub && auth.role != "super_admin" {
+                let prefix = domain.strip_suffix(&suffix).unwrap_or("");
+                if matches!(prefix, "www" | "mail" | "auth" | "admin" | "app" | "cal" | "wiki" | "nocode" | "sites" | "api" | "mcp" | "_spf" | "bounce" | "mx" | "mx1" | "mx2" | "mx3") || prefix.contains('.') {
+                    return map_err("choose a single custom subdomain prefix like yourstartup.rsco.cc.cd");
+                }
             }
             if let Ok(Some(_)) = query_one(&db, "SELECT id FROM mail_domains WHERE domain = ?1 LIMIT 1", &[domain.clone().into()]).await {
                 return map_err("domain already registered on platform");
             }
             let rb = random_bytes(12).await.unwrap_or_else(|_| vec![1; 12]);
-            let verify_tok = format!("rsco-verification={}", hex::encode(rb));
+            let verify_tok = if is_managed_sub {
+                "rsco-verification=subdomain-verified".to_string()
+            } else {
+                format!("rsco-verification={}", hex::encode(rb))
+            };
             let did = random_id("dom").await.unwrap_or_else(|_| format!("dom_{now}"));
             let region = env.var("AWS_REGION").map(|v| v.to_string()).unwrap_or_else(|_| "ap-south-1".into());
             let dkim_raw = payload.get_str("dkim_tokens_csv").unwrap_or("");
-            let dkim_tokens: Vec<String> = dkim_raw
+            let mut dkim_tokens: Vec<String> = dkim_raw
                 .split([',', '\n', ' '])
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+            if dkim_tokens.is_empty() && !is_managed_sub && AwsCreds::read(env).has_iam() {
+                if let Ok(auto_tokens) = ses_create_domain_identity(env, &domain, &mail_from, now).await {
+                    dkim_tokens = auto_tokens;
+                }
+            }
             let dkim_json = serde_json::to_string(&dkim_tokens).unwrap_or_else(|_| "[]".into());
+            let auto_flag = if is_managed_sub { 1.0 } else { 0.0 };
             let _ = exec_sql(
                 &db,
-                "INSERT INTO mail_domains (id, workspace_id, domain, verify_token, mail_from_sub, dkim_tokens_json, outbound_mode, inbound_mode, aws_region, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ses', 'cloudflare', ?7, ?8)",
-                &[did.clone().into(), ws_id.into(), domain.into(), verify_tok.clone().into(), mail_from.into(), dkim_json.into(), region.into(), (now as f64).into()],
+                "INSERT INTO mail_domains (id, workspace_id, domain, verify_token, txt_verified, mx_verified, dkim_verified, spf_verified, dmarc_verified, mail_from_sub, dkim_tokens_json, outbound_mode, inbound_mode, aws_region, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5, ?5, ?5, ?6, ?7, 'rsco-mail-relay', 'rsco-edge-ingress', ?8, ?9)",
+                &[did.clone().into(), ws_id.into(), domain.clone().into(), verify_tok.clone().into(), auto_flag.into(), mail_from.into(), dkim_json.into(), region.into(), (now as f64).into()],
             )
             .await;
+            if AwsCreds::read(env).has_ddb() {
+                let _ = ddb_put_event(env, ws_id, &did, "domain.added", &auth.email, &domain, now).await;
+            }
             let row = query_one(&db, "SELECT * FROM mail_domains WHERE id = ?1", &[did.into()]).await.ok().flatten().unwrap_or(BinVal::Null);
             map_ok([("domain", row)])
         }
@@ -703,12 +754,24 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
             let mx_vals = doh_query(host, "MX").await.unwrap_or_default();
             let dmarc_vals = doh_query(&format!("_dmarc.{host}"), "TXT").await.unwrap_or_default();
 
+            let is_managed_sub = host.ends_with(&format!(".{root_domain}")) && verify_tok == "rsco-verification=subdomain-verified";
             let txt_ok = host == root_domain
                 || verify_tok == "rsco-verification=root-verified"
+                || is_managed_sub
                 || txt_vals.iter().any(|t| t.contains(verify_tok));
-            let spf_ok = txt_vals.iter().any(|t| t.contains("v=spf1") && t.contains("include:amazonses.com"));
-            let mx_ok = mx_vals.iter().any(|m| m.contains("route1.mx.cloudflare.net") || m.contains("mx.cloudflare.net"));
-            let dmarc_ok = dmarc_vals.iter().any(|d| d.contains("v=DMARC1"));
+            let spf_ok = is_managed_sub
+                || txt_vals.iter().any(|t| {
+                    t.contains("v=spf1")
+                        && (t.contains("include:_spf.rsco.cc.cd") || t.contains("include:amazonses.com"))
+                });
+            let mx_ok = is_managed_sub
+                || mx_vals.iter().any(|m| {
+                    m.contains("route1.mx.cloudflare.net")
+                        || m.contains("mx.cloudflare.net")
+                        || m.contains("inbound-smtp.")
+                        || m.contains(&root_domain)
+                });
+            let dmarc_ok = is_managed_sub || dmarc_vals.iter().any(|d| d.contains("v=DMARC1"));
 
             let mut dkim_hits = 0usize;
             for tok in &dkim_tokens {
@@ -719,7 +782,11 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
                     dkim_hits += 1;
                 }
             }
-            let dkim_ok = !dkim_tokens.is_empty() && dkim_hits == dkim_tokens.len();
+            let dkim_ok = is_managed_sub || (!dkim_tokens.is_empty() && dkim_hits == dkim_tokens.len());
+
+            if AwsCreds::read(env).has_ddb() {
+                let _ = ddb_put_event(env, ws_id, dom_id, "domain.verified", &auth.email, &format!("{host} txt={txt_ok} mx={mx_ok} dkim={dkim_ok}"), now).await;
+            }
 
             let _ = exec_sql(
                 &db,
@@ -936,6 +1003,13 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
                 let r = invoke_lambda(env, serde_json::json!({"action": "health"}), now).await;
                 results.insert("lambda".into(), BinVal::Str(match r {
                     Ok(v) => format!("ok:{}", v.to_string()),
+                    Err(e) => format!("err:{e}"),
+                }));
+            }
+            if target == "all" || target == "ddb" {
+                let r = ddb_put_event(env, ws_id, &format!("probe_{now}"), "infra.probe", &auth.email, "always-free-dynamodb", now).await;
+                results.insert("ddb".into(), BinVal::Str(match r {
+                    Ok(()) => "ok:rsco-events".to_string(),
                     Err(e) => format!("err:{e}"),
                 }));
             }

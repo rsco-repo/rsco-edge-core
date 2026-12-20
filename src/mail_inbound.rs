@@ -86,18 +86,33 @@ pub async fn handle_inbound_email(
 ) -> Result<()> {
     let rcpt = message.to();
     let envelope_from = message.from();
-    let db = env.d1("DB")?;
+    let raw_bytes = message.raw_bytes().await?;
+    if let Err(err) = ingest_raw_mime(&env, &envelope_from, &rcpt, &raw_bytes).await {
+        if err.starts_with("550 ") {
+            message.set_reject(&err);
+            return Ok(());
+        }
+        return Err(worker::Error::RustError(err));
+    }
+    Ok(())
+}
+
+pub async fn ingest_raw_mime(
+    env: &Env,
+    envelope_from: &str,
+    rcpt: &str,
+    raw_bytes: &[u8],
+) -> std::result::Result<(), String> {
+    let db = env.d1("DB").map_err(|e| e.to_string())?;
 
     let Some((mailbox_id, workspace_id, _domain_id, mailbox_addr)) =
-        resolve_target_mailbox(&db, &rcpt).await
+        resolve_target_mailbox(&db, rcpt).await
     else {
         console_log!("Rejecting inbound email to unknown mailbox: {}", rcpt);
-        message.set_reject(&format!("550 5.1.1 Unknown recipient mailbox <{rcpt}>"));
-        return Ok(());
+        return Err(format!("550 5.1.1 Unknown recipient mailbox <{rcpt}>"));
     };
 
-    let raw_bytes = message.raw_bytes().await?;
-    let parsed = parse_raw_email(&raw_bytes);
+    let parsed = parse_raw_email(raw_bytes);
     let now = now_secs();
     let msg_id = random_id("msg").await.unwrap_or_else(|_| format!("msg_{now}"));
 
@@ -267,7 +282,9 @@ pub async fn handle_inbound_email(
     )
     .await;
 
-    // Enqueue AWS Lambda indexer job cleanly on Queue
+    if crate::aws::AwsCreds::read(env).has_ddb() {
+        let _ = crate::aws::ddb_put_event(env, &workspace_id, &msg_id, "mail.received", &from_eff, &parsed.subject, now).await;
+    }
     if let Ok(q) = env.queue("NOTIFY_QUEUE") {
         let _ = q
             .send(&serde_json::json!({

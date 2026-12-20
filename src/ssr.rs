@@ -56,7 +56,7 @@ pub fn render_shell(
 
     if sub == "auth" {
         let body = format!(
-            "<main class=\"{aw}\"><section class=\"{ac}\"><div class=\"{ab}\"><span class=\"{mk}\">R</span><div><div class=\"{abt}\">RSCO Cloud</div><div class=\"{abs}\">Zero-JSON Encrypted Identity</div></div></div><div class=\"{ah}\">Loading sign-in portal...</div></section></main>",
+            "<main class=\"{aw}\"><section class=\"{ac}\"><div class=\"{ab}\"><span class=\"{mk}\">R</span><div><div class=\"{abt}\">RSCO Cloud</div><div class=\"{abs}\">Private Encrypted Business Suite</div></div></div><div class=\"{ah}\">Loading identity portal...</div></section></main>",
             aw = cls("u_auth_wrap"),
             ac = cls("u_auth_card"),
             ab = cls("u_brand"),
@@ -70,9 +70,9 @@ pub fn render_shell(
 
     if sub == "@" || sub == "www" || sub.is_empty() {
         let action_btn = if has_sid {
-            format!("<a class=\"{btn} {btnp}\" href=\"https://mail.{d}/inbox\">Open Mail ({})</a>", html_escape(user_email), btn = cls("u_btn"), btnp = cls("u_btn_p"))
+            format!("<a class=\"{btn} {btnp}\" href=\"https://mail.{d}/inbox\">Open Suite ({})</a>", html_escape(user_email), btn = cls("u_btn"), btnp = cls("u_btn_p"))
         } else {
-            format!("<a class=\"{btn}\" href=\"https://auth.{d}/signin?redirect=https%3A%2F%2Fmail.{d}%2Finbox\">Sign In</a><a class=\"{btn} {btnp}\" href=\"https://auth.{d}/signup?redirect=https%3A%2F%2Fmail.{d}%2Finbox\">Create Organization</a>", btn = cls("u_btn"), btnp = cls("u_btn_p"))
+            format!("<a class=\"{btn}\" href=\"https://auth.{d}/signin?redirect=https%3A%2F%2Fmail.{d}%2Finbox\">Sign In</a><a class=\"{btn} {btnp}\" href=\"https://auth.{d}/signup?redirect=https%3A%2F%2Fmail.{d}%2F%3Fview%3Ddomains\">Start Free</a>", btn = cls("u_btn"), btnp = cls("u_btn_p"))
         };
 
         let body = format!(
@@ -80,10 +80,11 @@ pub fn render_shell(
               <div class=\"{m_in}\">\
                 <a class=\"{brand}\" href=\"/\"><span class=\"{mark}\">R</span><span>RSCO Cloud</span></a>\
                 <nav class=\"{m_nav}\" aria-label=\"Primary\">\
-                  <a class=\"{m_lnk}\" href=\"#features\">Mail Suite</a>\
-                  <a class=\"{m_lnk}\" href=\"#architecture\">SES + AWS Lambda</a>\
-                  <a class=\"{m_lnk}\" href=\"#dns\">DNS Control</a>\
-                  <a class=\"{m_lnk}\" href=\"https://mail.{d}/inbox\">Webmail</a>\
+                  <a class=\"{m_lnk}\" href=\"#features\">Mail &amp; Calendar</a>\
+                  <a class=\"{m_lnk}\" href=\"#architecture\">CLI &amp; Security</a>\
+                  <a class=\"{m_lnk}\" href=\"#dns\">Free Custom Domains</a>\
+                  <a class=\"{m_lnk}\" href=\"https://cal.{d}/\">Calendar</a>\
+                  <a class=\"{m_lnk}\" href=\"https://mail.{d}/inbox\">Workspace</a>\
                 </nav>\
                 <div class=\"{m_act}\">{action_btn}</div>\
               </div>\
@@ -91,32 +92,32 @@ pub fn render_shell(
             <main class=\"{m_main}\">\
               <section class=\"{hero}\">\
                 <div class=\"{hero_l}\">\
-                  <span class=\"{pill}\">100% Rust • Amazon SES • Cloudflare Inbound • S3 &amp; Lambda</span>\
-                  <h1 class=\"{h1}\">Multi-Tenant Business Email &amp; Workspace Cloud.</h1>\
-                  <p class=\"{lead}\">Built to match Zoho Mail's speed and compact 3-pane discipline: custom domain verification, Cloudflare Email Routing inbound, Amazon SES DKIM outbound, S3 encrypted attachments, and AWS Lambda instant full-text search.</p>\
+                  <span class=\"{pill}\">Free Unlimited Startup Suite • Custom Domains • CLI Managed • Encrypted Wire</span>\
+                  <h1 class=\"{h1}\">Private Business Email, Calendar &amp; Workplace — Free Forever.</h1>\
+                  <p class=\"{lead}\">Register any organization for free, connect your own custom domain or instant subdomain, provision unlimited team mailboxes, schedule meetings with shareable booking links, and automate everything via web console or native RSCO CLI.</p>\
                   <div class=\"{cta_row}\">\
-                    <a class=\"{btn} {btnp} {btn_lg}\" href=\"https://mail.{d}/inbox\">Launch Webmail Console</a>\
-                    <a class=\"{btn} {btn_lg}\" href=\"https://auth.{d}/signup?redirect=https%3A%2F%2Fmail.{d}%2F%3Fview%3Ddomains\">Onboard Custom Domain</a>\
+                    <a class=\"{btn} {btnp} {btn_lg}\" href=\"https://auth.{d}/signup?redirect=https%3A%2F%2Fmail.{d}%2F%3Fview%3Ddomains\">Create Free Organization</a>\
+                    <a class=\"{btn} {btn_lg}\" href=\"https://mail.{d}/inbox\">Launch Workspace</a>\
                   </div>\
                   <div class=\"{metrics}\">\
-                    <div><strong>AES-256-GCM</strong><span>RBIN1 encrypted binary wire</span></div>\
-                    <div><strong>0ms Warm Edge</strong><span>Rust WASM on Cloudflare</span></div>\
-                    <div><strong>Multi-Tenant</strong><span>Isolated orgs, domains &amp; S3</span></div>\
+                    <div><strong>AES-256-GCM</strong><span>Zero-JSON encrypted binary wire</span></div>\
+                    <div><strong>Unlimited Free</strong><span>Free custom domains &amp; subdomains</span></div>\
+                    <div><strong>RSCO CLI + Web</strong><span>100% self-service setup &amp; control</span></div>\
                   </div>\
                 </div>\
                 <div class=\"{preview}\" aria-hidden=\"true\">\
-                  <div class=\"{pv_bar}\"><span></span><span></span><span></span><strong>mail.{d}/inbox?org=rsco</strong></div>\
+                  <div class=\"{pv_bar}\"><span></span><span></span><span></span><strong>mail.{d}/inbox?org=startup</strong></div>\
                   <div class=\"{pv_grid}\">\
-                    <div class=\"{pv_rail}\"><div class=\"{pv_cta}\">+ Compose</div><div class=\"{pv_item} {pv_on}\">Inbox <b>1</b></div><div class=\"{pv_item}\">Starred</div><div class=\"{pv_item}\">Sent</div><div class=\"{pv_item}\">Drafts</div><div class=\"{pv_item}\">Domains &amp; DNS</div></div>\
-                    <div class=\"{pv_list}\"><div class=\"{pv_row}\"><b>Amazon SES</b><span>DKIM CNAMEs + DMARC active on {d}</span></div><div class=\"{pv_row}\"><b>Cloudflare Inbound</b><span>Catch-all Rust worker ingesting raw MIME</span></div><div class=\"{pv_row}\"><b>AWS Lambda Search</b><span>Compressed tenant shard ready on S3</span></div></div>\
+                    <div class=\"{pv_rail}\"><div class=\"{pv_cta}\">+ Compose</div><div class=\"{pv_item} {pv_on}\">Inbox <b>3</b></div><div class=\"{pv_item}\">Calendar</div><div class=\"{pv_item}\">Tasks</div><div class=\"{pv_item}\">Domains &amp; DNS</div><div class=\"{pv_item}\">RSCO CLI</div></div>\
+                    <div class=\"{pv_list}\"><div class=\"{pv_row}\"><b>Domain Ready</b><span>Custom domain &amp; subdomain DNS wizard</span></div><div class=\"{pv_row}\"><b>Calendar &amp; Bookings</b><span>Timezone-safe grids &amp; shareable booking links</span></div><div class=\"{pv_row}\"><b>RSCO CLI (`rsco init`)</b><span>Authenticate &amp; provision everything from terminal</span></div></div>\
                   </div>\
                 </div>\
               </section>\
               <section id=\"features\" class=\"{bento}\">\
-                <article class=\"{card}\"><div class=\"{ct}\">Zoho-Style 3-Pane Inbox</div><p class=\"{cp}\">Compact folder rail, keyboard navigation, thread conversations, HTML Sanitizer privacy protection, S3 attachments, and live URL-state routing.</p></article>\
-                <article id=\"dns\" class=\"{card}\"><div class=\"{ct}\">1-Click Domain &amp; DNS Wizard</div><p class=\"{cp}\">Add tenant domains, check TXT ownership, Cloudflare MX, Amazon SES DKIM (3 CNAMEs), MAIL FROM, SPF, and DMARC in real time via DoH.</p></article>\
-                <article id=\"architecture\" class=\"{card}\"><div class=\"{ct}\">Amazon SES + S3 + Rust Lambda</div><p class=\"{cp}\">Pure-Rust AWS SigV4 signing from edge to ap-south-1: send raw MIME via SES, store blobs in S3, and run sub-20ms Lambda inverted index search.</p></article>\
-                <article class=\"{card}\"><div class=\"{ct}\">Workspaces, Calendar &amp; MCP</div><p class=\"{cp}\">Share multi-tenant organizations, manage weighted tasks, recurring calendars, and monitor AI agents via Streamable HTTP MCP on mcp.{d}.</p></article>\
+                <article class=\"{card}\"><div class=\"{ct}\">Compact 3-Pane Business Mail</div><p class=\"{cp}\">Fast thread view, privacy-preserving HTML sanitization, encrypted file vault attachments, inbox filter rules, and multi-mailbox switching.</p></article>\
+                <article id=\"dns\" class=\"{card}\"><div class=\"{ct}\">Free Custom Domains &amp; Subdomains</div><p class=\"{cp}\">Claim a free workspace subdomain instantly or onboard your own domain/subdomain with guided DNS steps and real-time verification.</p></article>\
+                <article id=\"architecture\" class=\"{card}\"><div class=\"{ct}\">Complete Calendar &amp; Workplace</div><p class=\"{cp}\">Monthly/weekly calendar grid, public meeting booking pages, weighted task approvals, team docs, databases, and instant global search.</p></article>\
+                <article class=\"{card}\"><div class=\"{ct}\">Full RSCO CLI &amp; AI Agents</div><p class=\"{cp}\">Sign in via terminal or browser approval to configure domains, mailboxes, mail, calendar, and agent workflows using the native RSCO CLI.</p></article>\
               </section>\
             </main>",
             m_hdr = cls("u_mhdr"),
@@ -151,13 +152,12 @@ pub fn render_shell(
             ct = cls("u_ct"),
             cp = cls("u_cp"),
         );
-        return wrap_doc("RSCO Cloud — Multi-Tenant Rust Mail & Workspace", "landing", has_sid, sub, root_domain, &body, nonce, assets, bridge);
+        return wrap_doc("RSCO Cloud — Free Business Mail, Calendar & Workplace", "landing", has_sid, sub, root_domain, &body, nonce, assets, bridge);
     }
 
-    // Authenticated Workspace / Zoho-style Webmail SSR Frame
     let body = format!(
         "<div class=\"{app_shell}\">\
-          <header class=\"{topbar}\"><div class=\"{brand}\"><span class=\"{mark}\">R</span><span>RSCO Mail</span></div><span class=\"{sub_txt}\">Establishing encrypted wire channel ({})...</span></header>\
+          <header class=\"{topbar}\"><div class=\"{brand}\"><span class=\"{mark}\">R</span><span>RSCO Cloud</span></div><span class=\"{sub_txt}\">Establishing encrypted wire channel ({})...</span></header>\
           <div class=\"{skel_grid}\"><aside class=\"{skel_rail}\"></aside><section class=\"{skel_pane}\"></section><section class=\"{skel_pane}\"></section></div>\
         </div>",
         html_escape(sub),
@@ -170,7 +170,26 @@ pub fn render_shell(
         skel_rail = cls("u_rail"),
         skel_pane = cls("u_listpane"),
     );
-    wrap_doc("RSCO Mail Console", "mail", has_sid, sub, root_domain, &body, nonce, assets, bridge)
+    wrap_doc("RSCO Cloud Workspace", "mail", has_sid, sub, root_domain, &body, nonce, assets, bridge)
+}
+
+pub fn render_booking_shell(
+    slug: &str,
+    nonce: &str,
+    root_domain: &str,
+    assets: AssetBundle,
+    bridge: &dyn HostBridge,
+) -> Result<Response> {
+    let cls = assets.cls;
+    let body = format!(
+        "<main class=\"{m_main}\"><section class=\"{card}\"><h1 class=\"{ct}\">RSCO Scheduling — {}</h1><p class=\"{cp}\">Establishing encrypted channel for available slots...</p></section></main>",
+        html_escape(slug),
+        m_main = cls("u_mmain"),
+        card = cls("u_card"),
+        ct = cls("u_ct"),
+        cp = cls("u_cp"),
+    );
+    wrap_doc("Schedule a Meeting — RSCO Calendar", "booking", false, slug, root_domain, &body, nonce, assets, bridge)
 }
 
 pub async fn render_nocode_site(
