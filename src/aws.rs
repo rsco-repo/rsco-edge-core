@@ -224,6 +224,8 @@ struct SesOutboundReq<'a> {
     destination: SesDestination<'a>,
     #[serde(rename = "Content")]
     content: SesContent,
+    #[serde(rename = "ConfigurationSetName", skip_serializing_if = "Option::is_none")]
+    configuration_set_name: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -279,6 +281,7 @@ pub async fn ses_send_raw_email(
                 data: B64_STD.encode(raw_mime),
             },
         },
+        configuration_set_name: Some("rsco-transactional"),
     };
     let json_bytes = serde_json::to_vec(&payload).map_err(|e| format!("ses json: {e}"))?;
     let host = format!("email.{}.amazonaws.com", creds.region);
@@ -396,6 +399,78 @@ pub async fn ses_create_domain_identity(
     }
 
     Ok(tokens)
+}
+
+#[derive(Deserialize)]
+struct SesGetIdentityStatusResp {
+    #[serde(rename = "VerifiedForSendingStatus")]
+    verified: Option<bool>,
+}
+
+/// Sends an official SES Sandbox verification link to a test recipient email (or confirms it is already verified).
+pub async fn ses_verify_email_identity(
+    env: &Env,
+    email: &str,
+    unix_secs: i64,
+) -> std::result::Result<&'static str, String> {
+    let creds = AwsCreds::read(env);
+    if !creds.has_iam() {
+        return Err("Mail relay credentials not configured".to_string());
+    }
+    let clean = email.trim().to_ascii_lowercase();
+    let host = format!("email.{}.amazonaws.com", creds.region);
+
+    let (st_get, body_get) = signed_aws_fetch(
+        &creds,
+        "ses",
+        Method::Get,
+        &host,
+        &format!("/v2/email/identities/{clean}"),
+        "",
+        None,
+        b"",
+        unix_secs,
+    )
+    .await?;
+    if st_get < 300 {
+        if let Ok(parsed) = serde_json::from_slice::<SesGetIdentityStatusResp>(&body_get) {
+            if parsed.verified == Some(true) {
+                return Ok("already_verified");
+            }
+        }
+        // Delete unverified stale identity so AWS re-dispatches a fresh verification email cleanly
+        let _ = signed_aws_fetch(
+            &creds,
+            "ses",
+            Method::Delete,
+            &host,
+            &format!("/v2/email/identities/{clean}"),
+            "",
+            None,
+            b"",
+            unix_secs,
+        )
+        .await;
+    }
+
+    let body = serde_json::to_vec(&serde_json::json!({ "EmailIdentity": clean }))
+        .map_err(|e| format!("relay json: {e}"))?;
+    let (st_post, body_post) = signed_aws_fetch(
+        &creds,
+        "ses",
+        Method::Post,
+        &host,
+        "/v2/email/identities",
+        "",
+        Some("application/json"),
+        &body,
+        unix_secs,
+    )
+    .await?;
+    if st_post >= 400 {
+        return Err(format!("Sandbox verify HTTP {st_post}: {}", String::from_utf8_lossy(&body_post)));
+    }
+    Ok("verification_sent")
 }
 
 /// Logs an always-free provisioned DynamoDB event record (`5 RCU / 5 WCU`, 90-day TTL).

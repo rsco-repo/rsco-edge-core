@@ -1,8 +1,9 @@
 use crate::aws::{
     ddb_put_event, doh_query, invoke_lambda, load_blob, ses_create_domain_identity,
-    ses_send_raw_email, store_blob, AwsCreds,
+    ses_send_raw_email, ses_verify_email_identity, store_blob, AwsCreds,
 };
 use crate::db::{exec_sql, map_err, map_ok, query_one, query_rows};
+use crate::mail_inbound::ingest_raw_mime;
 use crate::util::{now_secs, random_bytes, random_id, require_ws_access, sha256_hex, HostBridge};
 use rsco_proto::{build_raw_mime, sanitize_email_html, AuthSession, BinVal, MimeAttachmentInput, Opcode};
 use std::collections::BTreeMap;
@@ -487,17 +488,88 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
                 &msg_id,
             );
 
-            let (folder, direction, delivery_status, ses_id, delivery_err) = if is_draft {
-                ("drafts", "draft", "draft", String::new(), String::new())
+            let (folder, direction, delivery_status, ses_id, delivery_err, sandbox_unverified) = if is_draft {
+                ("drafts", "draft", "draft", String::new(), String::new(), Vec::new())
             } else {
-                let formatted_from = if from_name.is_empty() {
-                    from_addr.clone()
+                // 1. Enforce automated bounce/complaint suppression before sending
+                let all_rcpts: Vec<String> = to.iter().chain(cc.iter()).chain(bcc.iter()).cloned().collect();
+                for rcpt in &all_rcpts {
+                    if let Ok(Some(sup)) = query_one(
+                        &db,
+                        "SELECT reason FROM mail_suppressions WHERE email = ?1 LIMIT 1",
+                        &[rcpt.clone().into()],
+                    )
+                    .await
+                    {
+                        let rsn = sup.get_str("reason").unwrap_or("suppressed");
+                        return map_err(&format!("Recipient {rcpt} is suppressed ({rsn}) to protect sender reputation."));
+                    }
+                }
+
+                // 2. Partition local RSCO-hosted recipients vs external internet recipients
+                let mut internal_rcpts: Vec<String> = Vec::new();
+                let mut ext_to: Vec<String> = Vec::new();
+                let mut ext_cc: Vec<String> = Vec::new();
+                let mut ext_bcc: Vec<String> = Vec::new();
+
+                for (bucket, kind) in [(&to, "to"), (&cc, "cc"), (&bcc, "bcc")] {
+                    for rcpt in bucket {
+                        let dom_part = rcpt.split('@').nth(1).unwrap_or("");
+                        let is_local = query_one(
+                            &db,
+                            "SELECT 1 AS ok FROM mail_domains WHERE domain = ?1 AND mx_verified = 1 LIMIT 1",
+                            &[dom_part.into()],
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                        if is_local {
+                            internal_rcpts.push(rcpt.clone());
+                        } else if kind == "to" {
+                            ext_to.push(rcpt.clone());
+                        } else if kind == "cc" {
+                            ext_cc.push(rcpt.clone());
+                        } else {
+                            ext_bcc.push(rcpt.clone());
+                        }
+                    }
+                }
+
+                for rcpt in &internal_rcpts {
+                    let _ = ingest_raw_mime(env, &from_addr, rcpt, &raw_mime).await;
+                }
+
+                if ext_to.is_empty() && ext_cc.is_empty() && ext_bcc.is_empty() {
+                    ("sent", "outbound", "delivered", "internal-edge-delivery".to_string(), String::new(), Vec::new())
                 } else {
-                    format!("{from_name} <{from_addr}>")
-                };
-                match ses_send_raw_email(env, &formatted_from, &to, &cc, &bcc, &raw_mime, now).await {
-                    Ok(sid) => ("sent", "outbound", "sent", sid, String::new()),
-                    Err(err) => ("sent", "outbound", "failed", String::new(), err),
+                    let formatted_from = if from_name.is_empty() {
+                        from_addr.clone()
+                    } else {
+                        format!("{from_name} <{from_addr}>")
+                    };
+                    match ses_send_raw_email(env, &formatted_from, &ext_to, &ext_cc, &ext_bcc, &raw_mime, now).await {
+                        Ok(sid) => ("sent", "outbound", "sent", sid, String::new(), Vec::new()),
+                        Err(err) => {
+                            let mut unverified = Vec::new();
+                            if err.contains("not verified") {
+                                for r in ext_to.iter().chain(ext_cc.iter()).chain(ext_bcc.iter()) {
+                                    if err.contains(r.as_str()) {
+                                        unverified.push(r.clone());
+                                    }
+                                }
+                            }
+                            let clean_err = if !unverified.is_empty() {
+                                format!(
+                                    "Outbound relay is in Sandbox verification mode: recipient(s) [{}] are not yet verified. Click 'Verify Recipient in Sandbox' below to send them a 1-click verification email, or retry after SES Production approval.",
+                                    unverified.join(", ")
+                                )
+                            } else {
+                                err
+                            };
+                            ("sent", "outbound", "failed", String::new(), clean_err, unverified)
+                        }
+                    }
                 }
             };
 
@@ -601,6 +673,10 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
                 ("delivery_status", BinVal::Str(delivery_status.into())),
                 ("ses_message_id", BinVal::Str(ses_id)),
                 ("delivery_error", BinVal::Str(delivery_err)),
+                (
+                    "sandbox_unverified",
+                    BinVal::Arr(sandbox_unverified.into_iter().map(BinVal::Str).collect()),
+                ),
             ])
         }
 
@@ -1014,6 +1090,39 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
                 }));
             }
             map_ok([("results", BinVal::Map(results)), ("infra", infra_bin(env))])
+        }
+
+        Opcode::VerifySandboxRecipient => {
+            let ws_id = payload.get_str("workspace_id").unwrap_or("");
+            if let Err(e) = require_ws_access(&db, auth, ws_id).await {
+                return e;
+            }
+            let email = payload.get_str("email").unwrap_or("").trim().to_ascii_lowercase();
+            if !email.contains('@') || !email.contains('.') || email.len() > 254 {
+                return map_err("valid recipient email required");
+            }
+            if let Ok(Some(sup)) = query_one(
+                &db,
+                "SELECT reason FROM mail_suppressions WHERE email = ?1 LIMIT 1",
+                &[email.clone().into()],
+            )
+            .await
+            {
+                let rsn = sup.get_str("reason").unwrap_or("suppressed");
+                return map_err(&format!("{email} is suppressed ({rsn})"));
+            }
+            match ses_verify_email_identity(env, &email, now).await {
+                Ok(status) => {
+                    if AwsCreds::read(env).has_ddb() {
+                        let _ = ddb_put_event(env, ws_id, &format!("vfy_{now}"), "ses.sandbox_verify", &auth.email, &format!("{email}:{status}"), now).await;
+                    }
+                    map_ok([
+                        ("status", BinVal::Str(status.into())),
+                        ("email", BinVal::Str(email)),
+                    ])
+                }
+                Err(e) => map_err(&e),
+            }
         }
 
         _ => map_err("unsupported mail opcode"),

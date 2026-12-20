@@ -43,7 +43,7 @@ fn wrap_doc(
 
 pub fn render_shell(
     sub: &str,
-    _path: &str,
+    path: &str,
     nonce: &str,
     root_domain: &str,
     has_sid: bool,
@@ -75,20 +75,89 @@ pub fn render_shell(
             format!("<a class=\"{btn}\" href=\"https://auth.{d}/signin?redirect=https%3A%2F%2Fmail.{d}%2Finbox\">Sign In</a><a class=\"{btn} {btnp}\" href=\"https://auth.{d}/signup?redirect=https%3A%2F%2Fmail.{d}%2F%3Fview%3Ddomains\">Start Free</a>", btn = cls("u_btn"), btnp = cls("u_btn_p"))
         };
 
-        let body = format!(
+        let header_html = format!(
             "<header class=\"{m_hdr}\">\
               <div class=\"{m_in}\">\
                 <a class=\"{brand}\" href=\"/\"><span class=\"{mark}\">R</span><span>RSCO Cloud</span></a>\
                 <nav class=\"{m_nav}\" aria-label=\"Primary\">\
-                  <a class=\"{m_lnk}\" href=\"#features\">Mail &amp; Calendar</a>\
-                  <a class=\"{m_lnk}\" href=\"#architecture\">CLI &amp; Security</a>\
-                  <a class=\"{m_lnk}\" href=\"#dns\">Free Custom Domains</a>\
+                  <a class=\"{m_lnk}\" href=\"/#features\">Mail &amp; Calendar</a>\
+                  <a class=\"{m_lnk}\" href=\"/#architecture\">CLI &amp; Security</a>\
+                  <a class=\"{m_lnk}\" href=\"/#dns\">Free Custom Domains</a>\
                   <a class=\"{m_lnk}\" href=\"https://cal.{d}/\">Calendar</a>\
-                  <a class=\"{m_lnk}\" href=\"https://mail.{d}/inbox\">Workspace</a>\
+                  <a class=\"{m_lnk}\" href=\"/privacy\">Privacy</a>\
+                  <a class=\"{m_lnk}\" href=\"/terms\">Terms</a>\
                 </nav>\
                 <div class=\"{m_act}\">{action_btn}</div>\
               </div>\
-            </header>\
+            </header>",
+            m_hdr = cls("u_mhdr"),
+            m_in = cls("u_min"),
+            brand = cls("u_brand"),
+            mark = cls("u_mark"),
+            m_nav = cls("u_mnav"),
+            m_lnk = cls("u_mlnk"),
+            m_act = cls("u_mact"),
+        );
+        let footer_html = format!(
+            "<footer class=\"{m_in}\" style=\"padding:2rem 0 3rem;border-top:1px solid var(--line);margin-top:2rem;display:flex;flex-wrap:wrap;justify-content:space-between;gap:1rem;font-size:13px;color:var(--mut)\">\
+              <div><strong>RSCO Cloud</strong> · Verified Transactional &amp; Custom-Domain Workspace Email · Contact: <a href=\"mailto:hello@{d}\">hello@{d}</a></div>\
+              <div style=\"display:flex;gap:1.25rem\">\
+                <a href=\"/privacy\">Privacy Policy</a>\
+                <a href=\"/terms\">Terms &amp; Anti-Spam Policy</a>\
+                <a href=\"https://docs.{d}/\">Docs</a>\
+                <a href=\"mailto:hello@{d}\">hello@{d}</a>\
+              </div>\
+            </footer>",
+            m_in = cls("u_min"),
+        );
+
+        let clean_p = path.trim_end_matches('/');
+        if clean_p == "/privacy" {
+            let body = format!(
+                "{header_html}<main class=\"{m_main}\"><article class=\"{card}\" style=\"max-width:860px;margin:0 auto;display:grid;gap:0.85rem\">\
+                  <h1 class=\"{h1}\" style=\"font-size:1.75rem\">RSCO Cloud Privacy Policy</h1>\
+                  <p class=\"{cp}\">Effective Date: December 20, 2026 · Privacy &amp; Deliverability Contact: <a href=\"mailto:hello@{d}\">hello@{d}</a></p>\
+                  <h2 class=\"{ct}\">1. Consent &amp; Transactional Email Flows</h2>\
+                  <p class=\"{cp}\">RSCO Cloud only dispatches email requested directly by verified account holders or workspace events: (a) 6-digit account verification OTP codes during sign-up at auth.{d}/signup, (b) password reset confirmations, (c) calendar booking invitations and confirmations on cal.{d}, (d) workspace task/approval notifications, and (e) user-initiated messages from verified domain owners.</p>\
+                  <h2 class=\"{ct}\">2. Zero Unsolicited Bulk Mail</h2>\
+                  <p class=\"{cp}\">Every organization signing up on {d} must confirm email ownership via OTP before activating messaging. Custom domains require DNS ownership TXT verification, 2048-bit DKIM signing, SPF alignment, and DMARC before external sending.</p>\
+                  <h2 class=\"{ct}\">3. Automated Bounce, Complaint &amp; Suppression Handling</h2>\
+                  <p class=\"{cp}\">Real-time Amazon SNS notifications for bounces, complaints, and rejections update our edge suppression registry immediately. Hard bounces and complaints are automatically suppressed and blocked from future delivery attempts.</p>\
+                  <h2 class=\"{ct}\">4. Data Protection &amp; Removal</h2>\
+                  <p class=\"{cp}\">All API transport uses AES-256-GCM encrypted binary frames. Mailboxes and attachments are encrypted at rest. Users may request export or deletion anytime by contacting <a href=\"mailto:hello@{d}\">hello@{d}</a>.</p>\
+                </article></main>{footer_html}",
+                m_main = cls("u_mmain"),
+                card = cls("u_card"),
+                h1 = cls("u_h1"),
+                ct = cls("u_ct"),
+                cp = cls("u_cp"),
+            );
+            return wrap_doc("Privacy Policy — RSCO Cloud", "landing", has_sid, sub, root_domain, &body, nonce, assets, bridge);
+        }
+
+        if clean_p == "/terms" || clean_p == "/anti-spam" {
+            let body = format!(
+                "{header_html}<main class=\"{m_main}\"><article class=\"{card}\" style=\"max-width:860px;margin:0 auto;display:grid;gap:0.85rem\">\
+                  <h1 class=\"{h1}\" style=\"font-size:1.75rem\">Terms of Service &amp; Acceptable Use Policy</h1>\
+                  <p class=\"{cp}\">Effective Date: December 20, 2026 · Abuse &amp; Support Desk: <a href=\"mailto:hello@{d}\">hello@{d}</a></p>\
+                  <h2 class=\"{ct}\">1. Acceptable Email Use &amp; Zero Spam Policy</h2>\
+                  <p class=\"{cp}\">RSCO Cloud enforces a zero-tolerance policy for unsolicited commercial email (spam), purchased lists, phishing, spoofing, or deceptive headers. All tenants must comply strictly with applicable anti-spam laws and AWS Acceptable Use Policy rules.</p>\
+                  <h2 class=\"{ct}\">2. Domain Authentication &amp; Rate Controls</h2>\
+                  <p class=\"{cp}\">Sending requires verified account ownership, cryptographic DKIM signatures, SPF, Custom MAIL FROM alignment, and DMARC policies. Automated edge rate limiters and bounce-rate monitors automatically suspend abusive accounts.</p>\
+                  <h2 class=\"{ct}\">3. Bounce &amp; Complaint Enforcement</h2>\
+                  <p class=\"{cp}\">Every hard bounce and complaint event is processed automatically via webhook and stored in tenant suppression lists to maintain high sender reputation.</p>\
+                </article></main>{footer_html}",
+                m_main = cls("u_mmain"),
+                card = cls("u_card"),
+                h1 = cls("u_h1"),
+                ct = cls("u_ct"),
+                cp = cls("u_cp"),
+            );
+            return wrap_doc("Terms & Anti-Spam Policy — RSCO Cloud", "landing", has_sid, sub, root_domain, &body, nonce, assets, bridge);
+        }
+
+        let body = format!(
+            "{header_html}\
             <main class=\"{m_main}\">\
               <section class=\"{hero}\">\
                 <div class=\"{hero_l}\">\
@@ -119,14 +188,7 @@ pub fn render_shell(
                 <article id=\"architecture\" class=\"{card}\"><div class=\"{ct}\">Complete Calendar &amp; Workplace</div><p class=\"{cp}\">Monthly/weekly calendar grid, public meeting booking pages, weighted task approvals, team docs, databases, and instant global search.</p></article>\
                 <article class=\"{card}\"><div class=\"{ct}\">Full RSCO CLI &amp; AI Agents</div><p class=\"{cp}\">Sign in via terminal or browser approval to configure domains, mailboxes, mail, calendar, and agent workflows using the native RSCO CLI.</p></article>\
               </section>\
-            </main>",
-            m_hdr = cls("u_mhdr"),
-            m_in = cls("u_min"),
-            brand = cls("u_brand"),
-            mark = cls("u_mark"),
-            m_nav = cls("u_mnav"),
-            m_lnk = cls("u_mlnk"),
-            m_act = cls("u_mact"),
+            </main>{footer_html}",
             btn = cls("u_btn"),
             btnp = cls("u_btn_p"),
             btn_lg = cls("u_btn_lg"),
