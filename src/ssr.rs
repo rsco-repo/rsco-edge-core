@@ -364,7 +364,7 @@ pub fn render_shell(
                     "Features: Business Mail, Custom DNS, Calendar & CLI — RSCO Cloud",
                     "Explore RSCO Cloud multi-domain inbox, instant subdomain claims, timezone calendar booking links, workplace sprints, and native Rust CLI.",
                     "One Minimalist Workplace for Mail, DNS, Scheduling & Dev.",
-                    "Built for clarity and focus: a compact Cloudflare-grade control plane instead of bloated enterprise sprawl.",
+                    "Built for clarity and focus: a compact, breathable edge control plane instead of bloated enterprise sprawl.",
                     format!(
                         "<div class=\"{bento_outer}\"><div class=\"{bento}\">\
                           <article class=\"{bi}\"><h2 class=\"{ct}\">3-Pane Business Mail</h2><p class=\"{cp}\">Custom domains, catch-all routing, alias rules, zero-tracking email body sanitization, and encrypted attachments.</p></article>\
@@ -437,7 +437,7 @@ pub fn render_shell(
               <section class=\"{hb} {hanim}\">\
                 <span class=\"{pill}\">Free Unlimited Startup Suite · Encrypted Binary Wire · CLI &amp; MCP Ready</span>\
                 <h1 class=\"{h1}\">Private <span class=\"{h1g}\">Business Mail</span>, Calendar &amp; Zero-Trust Workplace.</h1>\
-                <p class=\"{lead}\">Run unlimited custom-domain mailboxes, timezone-safe booking links, project sprints, team wikis, and no-code portals inside one clean, Cloudflare-grade control plane — free for startups and protected against session cloning by hardware WebCrypto keys.</p>\
+                <p class=\"{lead}\">Run unlimited custom-domain mailboxes, timezone-safe booking links, project sprints, team wikis, and no-code portals inside one clean, minimalist edge control plane — free for startups and protected against session cloning by hardware WebCrypto keys.</p>\
                 <div class=\"{cta_row}\">\
                   <a class=\"{btn} {btnp} {btnlg}\" href=\"https://auth.{d}/signup?redirect=https%3A%2F%2Fmail.{d}%2Fdomains\">Create Free Organization</a>\
                   <a class=\"{btn} {btnlg}\" href=\"https://mail.{d}/inbox\">Launch Workspace</a>\
