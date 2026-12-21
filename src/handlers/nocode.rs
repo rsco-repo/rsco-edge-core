@@ -56,6 +56,60 @@ pub async fn handle(env: &Env, opcode: Opcode, payload: &BinVal, auth: &AuthSess
             bridge.notify(env, ws_id, "record.inserted", &format!("No-Code record created in {col_id}"), data_json, None).await;
             map_ok([("id", BinVal::Str(rid))])
         }
+        Opcode::UpdateRecord => {
+            let rid = payload.get_str("id").unwrap_or("");
+            let data_json = payload.get_str("data_json").unwrap_or("{}");
+            if rid.is_empty() || serde_json::from_str::<serde_json::Value>(data_json).is_err() {
+                return map_err("invalid record update");
+            }
+            let _ = exec_sql(
+                &db,
+                "UPDATE nc_records SET data_json = ?1, updated_at = ?2 WHERE id = ?3 AND workspace_id = ?4",
+                &[data_json.into(), (now as f64).into(), rid.into(), ws_id.into()],
+            ).await;
+            map_ok([("updated", BinVal::Bool(true))])
+        }
+        Opcode::DeleteRecord => {
+            let rid = payload.get_str("id").unwrap_or("");
+            if rid.is_empty() { return map_err("missing record id"); }
+            let _ = exec_sql(
+                &db,
+                "DELETE FROM nc_records WHERE id = ?1 AND workspace_id = ?2",
+                &[rid.into(), ws_id.into()],
+            ).await;
+            map_ok([("deleted", BinVal::Bool(true))])
+        }
+        Opcode::UpdateCollection => {
+            let cid = payload.get_str("id").unwrap_or("");
+            if cid.is_empty() { return map_err("missing collection id"); }
+            let name_opt = payload.get_str("name").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let schema_json = payload.get_str("schema_json").unwrap_or("");
+            if !schema_json.is_empty() && serde_json::from_str::<serde_json::Value>(schema_json).is_err() {
+                return map_err("invalid schema JSON");
+            }
+            if let Some(name) = name_opt {
+                if !schema_json.is_empty() {
+                    let _ = exec_sql(
+                        &db,
+                        "UPDATE nc_collections SET name = ?1, schema_json = ?2, updated_at = ?3 WHERE id = ?4 AND workspace_id = ?5",
+                        &[name.into(), schema_json.into(), (now as f64).into(), cid.into(), ws_id.into()],
+                    ).await;
+                } else {
+                    let _ = exec_sql(
+                        &db,
+                        "UPDATE nc_collections SET name = ?1, updated_at = ?2 WHERE id = ?3 AND workspace_id = ?4",
+                        &[name.into(), (now as f64).into(), cid.into(), ws_id.into()],
+                    ).await;
+                }
+            } else if !schema_json.is_empty() {
+                let _ = exec_sql(
+                    &db,
+                    "UPDATE nc_collections SET schema_json = ?1, updated_at = ?2 WHERE id = ?3 AND workspace_id = ?4",
+                    &[schema_json.into(), (now as f64).into(), cid.into(), ws_id.into()],
+                ).await;
+            }
+            map_ok([("updated", BinVal::Bool(true))])
+        }
         Opcode::ListSites => {
             let items = query_rows(&db, "SELECT * FROM nc_sites WHERE workspace_id = ?1 ORDER BY created_at DESC", &[ws_id.into()]).await.unwrap_or_default();
             map_ok([("items", BinVal::Arr(items))])

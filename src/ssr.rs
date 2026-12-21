@@ -793,25 +793,96 @@ pub async fn render_public_share(
 
     let ws_id = grant.get_str("workspace_id").unwrap_or("");
     let rtype = grant.get_str("resource_type").unwrap_or("workspace");
-    let items = match rtype {
-        "tasks" => query_rows(&db, "SELECT title, status, progress_pct FROM tasks WHERE workspace_id = ?1 LIMIT 50", &[ws_id.into()]).await.unwrap_or_default(),
-        "wiki" => query_rows(&db, "SELECT title, slug FROM wiki_pages WHERE workspace_id = ?1 LIMIT 50", &[ws_id.into()]).await.unwrap_or_default(),
-        _ => query_rows(&db, "SELECT name, slug FROM workspaces WHERE id = ?1 LIMIT 1", &[ws_id.into()]).await.unwrap_or_default(),
-    };
+    let rid = grant.get_str("resource_id").unwrap_or("");
+    let access = grant.get_str("access_level").unwrap_or("read");
 
-    let mut html = format!("<main class=\"{}\"><section class=\"{}\"><h1 class=\"{}\">Shared {} View</h1><ul class=\"{}\">", cls("u_mmain"), cls("u_card"), cls("u_ct"), html_escape(rtype), cls("u_cp"));
-    for it in items {
-        let label = it.get_str("title").or_else(|| it.get_str("name")).unwrap_or("Item");
-        html.push_str(&format!("<li>{}</li>", html_escape(label)));
+    let mut body_html = format!(
+        "<main class=\"{}\"><section class=\"{}\"><div class=\"{} {}\"><h1 class=\"{}\">Shared {}</h1><span class=\"{}\">{} access</span></div>",
+        cls("u_mmain"),
+        cls("u_card"),
+        cls("u_row"),
+        cls("u_sp"),
+        cls("u_ct"),
+        html_escape(rtype),
+        cls("u_bdg"),
+        html_escape(access),
+    );
+
+    if (rtype == "sheet" || rtype == "collection") && !rid.is_empty() {
+        if let Ok(Some(col)) = query_one(&db, "SELECT name, schema_json FROM nc_collections WHERE id = ?1 AND workspace_id = ?2 LIMIT 1", &[rid.into(), ws_id.into()]).await {
+            let cname = col.get_str("name").unwrap_or("Sheet");
+            body_html.push_str(&format!("<p class=\"{}\"><strong>{}</strong></p>", cls("u_cp"), html_escape(cname)));
+            let schema_str = col.get_str("schema_json").unwrap_or("[]");
+            let cols: Vec<String> = serde_json::from_str::<serde_json::Value>(schema_str)
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .map(|arr| arr.iter().filter_map(|f| f.get("name").and_then(|n| n.as_str()).map(String::from)).collect())
+                .filter(|v: &Vec<String>| !v.is_empty())
+                .unwrap_or_else(|| vec!["title".into(), "status".into(), "notes".into()]);
+            let recs = query_rows(&db, "SELECT data_json FROM nc_records WHERE collection_id = ?1 AND workspace_id = ?2 ORDER BY created_at ASC LIMIT 200", &[rid.into(), ws_id.into()]).await.unwrap_or_default();
+            body_html.push_str(&format!("<div class=\"{}\"><table class=\"{}\"><thead><tr><th>#</th>", cls("u_tbl_wrap"), cls("u_tbl")));
+            for colname in &cols {
+                body_html.push_str(&format!("<th>{}</th>", html_escape(colname)));
+            }
+            body_html.push_str("</tr></thead><tbody>");
+            for (i, rec) in recs.iter().enumerate() {
+                let obj = serde_json::from_str::<serde_json::Value>(rec.get_str("data_json").unwrap_or("{}")).unwrap_or(serde_json::json!({}));
+                body_html.push_str(&format!("<tr><td>{}</td>", i + 1));
+                for colname in &cols {
+                    let cell = obj.get(colname).map(|v| match v { serde_json::Value::String(s) => s.clone(), _ => v.to_string() }).unwrap_or_default();
+                    body_html.push_str(&format!("<td>{}</td>", html_escape(&cell)));
+                }
+                body_html.push_str("</tr>");
+            }
+            body_html.push_str("</tbody></table></div>");
+        }
+    } else if rtype == "wiki" || rtype == "doc" {
+        let pages = if !rid.is_empty() && rid != ws_id {
+            query_rows(&db, "SELECT title, body_md, version FROM wiki_pages WHERE id = ?1 AND workspace_id = ?2 LIMIT 1", &[rid.into(), ws_id.into()]).await.unwrap_or_default()
+        } else {
+            query_rows(&db, "SELECT title, body_md, version FROM wiki_pages WHERE workspace_id = ?1 LIMIT 50", &[ws_id.into()]).await.unwrap_or_default()
+        };
+        for pg in pages {
+            body_html.push_str(&format!(
+                "<article class=\"{}\"><div class=\"{} {}\"><strong>{}</strong><span class=\"{}\">v{}</span></div><pre class=\"{}\">{}</pre></article>",
+                cls("u_thr_msg"),
+                cls("u_row"),
+                cls("u_sp"),
+                html_escape(pg.get_str("title").unwrap_or("Document")),
+                cls("u_bdg"),
+                pg.get_i64("version").unwrap_or(1),
+                cls("u_code_box"),
+                html_escape(pg.get_str("body_md").unwrap_or("")),
+            ));
+        }
+    } else if rtype == "tasks" {
+        let items = query_rows(&db, "SELECT title, status, progress_pct FROM tasks WHERE workspace_id = ?1 LIMIT 100", &[ws_id.into()]).await.unwrap_or_default();
+        body_html.push_str(&format!("<div class=\"{}\"><table class=\"{}\"><thead><tr><th>Task</th><th>Status</th><th>Progress</th></tr></thead><tbody>", cls("u_tbl_wrap"), cls("u_tbl")));
+        for it in items {
+            body_html.push_str(&format!(
+                "<tr><td>{}</td><td><span class=\"{}\">{}</span></td><td>{}%</td></tr>",
+                html_escape(it.get_str("title").unwrap_or("Task")),
+                cls("u_bdg"),
+                html_escape(it.get_str("status").unwrap_or("todo")),
+                it.get_i64("progress_pct").unwrap_or(0),
+            ));
+        }
+        body_html.push_str("</tbody></table></div>");
+    } else {
+        let items = query_rows(&db, "SELECT name, slug FROM workspaces WHERE id = ?1 LIMIT 1", &[ws_id.into()]).await.unwrap_or_default();
+        for it in items {
+            body_html.push_str(&format!("<p class=\"{}\">{}</p>", cls("u_cp"), html_escape(it.get_str("name").unwrap_or("Workspace"))));
+        }
     }
-    html.push_str("</ul></section></main>");
+
+    body_html.push_str("</section></main>");
     wrap_doc(
         SeoMeta { title: "Shared Workspace Item", desc: "Read-only shared view on RSCO Cloud.", canonical: "", indexable: false, json_ld: None },
         "share",
         false,
         "share",
         &root_domain,
-        &html,
+        &body_html,
         nonce,
         assets,
         bridge,
